@@ -144,3 +144,76 @@ def test_circuit_breaker_blocks_execution_without_attempt_four(
 
     assert attempt_numbers(db, task.task_id) == [1, 2, 3]
 
+
+def test_max_attempts_one_exhausts_after_first_failure_without_retry(
+    db: Database,
+    executor: StepExecutor,
+) -> None:
+    task = db.create_task(
+        "single attempt budget",
+        AgentMode.ALWAYS_RETRYABLE_FAILURE,
+        max_attempts=1,
+    )
+
+    result = executor.run_task(task.task_id)
+    events = event_types(db, task.task_id)
+
+    assert result.status == WorkflowStatus.REVIEW_REQUIRED
+    assert result.attempt_count == 1
+    assert result.max_attempts == 1
+    assert attempt_numbers(db, task.task_id) == [1]
+    assert "retry_exhausted" in events
+    assert "circuit_breaker_opened" in events
+    assert "retry_scheduled" not in events
+    assert 2 not in attempt_numbers(db, task.task_id)
+
+
+def test_max_attempts_two_exhausts_after_second_failure_without_attempt_three(
+    db: Database,
+    executor: StepExecutor,
+) -> None:
+    task = db.create_task(
+        "two attempt budget",
+        AgentMode.ALWAYS_RETRYABLE_FAILURE,
+        max_attempts=2,
+    )
+
+    result = executor.run_task(task.task_id)
+    events = event_types(db, task.task_id)
+
+    assert result.status == WorkflowStatus.REVIEW_REQUIRED
+    assert result.attempt_count == 2
+    assert result.max_attempts == 2
+    assert attempt_numbers(db, task.task_id) == [1, 2]
+    assert "retry_scheduled" in events
+    assert "retry_exhausted" in events
+    assert "circuit_breaker_opened" in events
+    assert 3 not in attempt_numbers(db, task.task_id)
+
+
+def test_human_continue_preserves_custom_max_attempts(
+    db: Database,
+    executor: StepExecutor,
+) -> None:
+    task = db.create_task(
+        "manual continue preserves budget",
+        AgentMode.ALWAYS_RETRYABLE_FAILURE,
+        max_attempts=2,
+    )
+    first_window = executor.run_task(task.task_id)
+    assert first_window.status == WorkflowStatus.REVIEW_REQUIRED
+    assert first_window.attempt_count == 2
+    assert first_window.max_attempts == 2
+
+    reset = executor.human_continue(task.task_id)
+    assert reset.status == WorkflowStatus.PENDING
+    assert reset.attempt_count == 0
+    assert reset.max_attempts == 2
+
+    second_window = executor.run_task(task.task_id)
+
+    assert second_window.status == WorkflowStatus.REVIEW_REQUIRED
+    assert second_window.attempt_count == 2
+    assert second_window.max_attempts == 2
+    assert attempt_numbers(db, task.task_id) == [1, 2, 1, 2]
+    assert 3 not in attempt_numbers(db, task.task_id)

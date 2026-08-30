@@ -101,7 +101,7 @@ There is never an automatic Attempt 4.
                           │
                 ┌─────────┴─────────┐
                 │                   │
-          attempts < 3         attempts == 3
+     attempts < max_attempts  attempts == max_attempts
                 │                   │
               Retry          Circuit Breaker
                                     │
@@ -115,7 +115,7 @@ There is never an automatic Attempt 4.
 
 Main modules:
 
-- `app/retry_policy.py` owns `MAX_ATTEMPTS` and retry-budget decisions.
+- `app/retry_policy.py` owns retry-budget decisions.
 - `app/failure_classifier.py` maps agent errors to retryable or non-retryable failures.
 - `app/circuit_breaker.py` opens the breaker when the retry budget is exhausted.
 - `app/executor.py` coordinates the agent, classifier, retry policy, circuit breaker, and event log.
@@ -198,9 +198,10 @@ Unknown errors default to non-retryable because autonomous retries should be con
 - Is this failure retryable?
 - Is there budget left in this retry window?
 
-The attempt counter is incremented after each actual agent execution. The retry decision is made after the failure is recorded, so `attempt_count == 3` is already exhausted.
+The attempt counter is incremented after each actual agent execution. The retry decision is made after the failure is recorded, so `attempt_count >= max_attempts` is already exhausted.
 
 ```text
+max_attempts = 3
 attempt_count = 1 -> retry allowed
 attempt_count = 2 -> retry allowed
 attempt_count = 3 -> exhausted
@@ -208,7 +209,7 @@ attempt_count = 3 -> exhausted
 
 ## Circuit Breaker
 
-When retryable failures reach `MAX_ATTEMPTS`, the circuit breaker opens:
+When retryable failures reach the step's persisted `max_attempts`, the circuit breaker opens:
 
 1. Automatic retry stops.
 2. A `retry_exhausted` event is recorded.
@@ -228,7 +229,7 @@ Continue:
 POST /tasks/{task_id}/continue
 ```
 
-This records `human_continue`, resets `attempt_count` to `0`, clears the last error, and opens a new retry window of at most 3 total attempts.
+This records `human_continue`, resets `attempt_count` to `0`, clears the last error, and opens a new retry window using the step's persisted `max_attempts`.
 
 Stop:
 
@@ -340,6 +341,10 @@ Run:
 pytest -v
 ```
 
+## CI
+
+Every push and pull request runs the full pytest suite through GitHub Actions.
+
 ## Running the Project
 
 Install dependencies:
@@ -377,7 +382,7 @@ curl http://127.0.0.1:8000/tasks/{task_id}/events
 ## Design Decisions
 
 - SQLite is used directly through `sqlite3`; no ORM is needed for this scale.
-- `MAX_ATTEMPTS` lives in one place and defaults to 3.
+- `max_attempts` stored on the step is the single source of truth for retry budget. `MAX_ATTEMPTS = 3` is only the default used when creating a task.
 - The executor coordinates decisions but delegates classification, retry budget, circuit opening, and persistence.
 - Non-retryable errors move to `review_required` so a human can decide whether the task should continue after external correction.
 - The event log is append-only and structured as JSON payloads for easy future ingestion by AI Manager dashboards.
@@ -403,4 +408,3 @@ Future additions could include:
 - Backoff scheduling.
 - Multi-step workflows.
 - Artifact links for failed attempts.
-

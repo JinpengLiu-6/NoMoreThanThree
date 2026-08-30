@@ -177,7 +177,11 @@ class StepExecutor:
             )
             return self.database.get_task(task.task_id)
 
-        if self.retry_policy.should_retry(classification, updated_task.attempt_count):
+        if self.retry_policy.should_retry(
+            classification,
+            updated_task.attempt_count,
+            updated_task.max_attempts,
+        ):
             self.database.update_status(
                 task.task_id,
                 WorkflowStatus.RETRYING,
@@ -214,4 +218,3 @@ class StepExecutor:
             raise CircuitBreakerOpenError(
                 "Retry budget is exhausted; refusing to start another attempt"
             )
-

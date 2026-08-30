@@ -72,6 +72,9 @@ class Database:
         agent_mode: AgentMode,
         max_attempts: int = MAX_ATTEMPTS,
     ) -> TaskSnapshot:
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+
         now = utc_now()
         task_id = str(uuid.uuid4())
         step_id = str(uuid.uuid4())
@@ -272,4 +275,3 @@ class Database:
             last_error=row["last_error"],
             last_error_type=ErrorType(last_error_type) if last_error_type else None,
         )
-
